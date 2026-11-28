@@ -1,117 +1,98 @@
-# LLM Emails: AI-Powered Sales Communication Agent
+LLM Emails: AI Sales Email Agent
 
-## 🚀 Overview
+An LLM-powered agent that sends personalized sales emails, monitors the inbox for replies, classifies customer intent, and looks up products in PostgreSQL to recommend relevant offers. Built as a hands-on project to practice tool-calling agents, SQL-backed tools, and email I/O.
 
-**LLM Emails** is an AI-driven sales assistant designed to automate and enhance customer email interactions. It leverages Large Language Models (LLMs), SQL agents, and email processing pipelines to provide personalized, professional, and context-aware communication for sales teams.
+Status: learning/portfolio project, not production-hardened. See Known Limitations.
 
-This agent acts on behalf of a sales representative to:
+What It Does
+Sends personalized offer emails over SMTP.
+Listens for replies by polling the inbox over IMAP in a background thread.
+Analyzes each reply with an LLM (interest level, objections, intent).
+Looks up products and related items in PostgreSQL through a dedicated tool.
+Logs every interaction to a JSONL file to build a per-customer history.
+Architecture
+                 +------------------+
+                 |   SalesAgent     |
+                 | (ReAct, LangChain)|
+                 +--------+---------+
+                          |
+              +-----------v-----------+
+              |        Tools          |
+              +--+---------+--------+-+
+                 |         |        |
+        ProductManager  EmailHandler  CustomerAnalyzer
+        (SQLAlchemy/    (SMTP + IMAP)     (LLM)
+         PostgreSQL)
+                 |
+          monitor.py (inbox polling thread)
+                 |
+        customer_interactions.jsonl
+Module	Responsibility
+sales_agent.py	ReAct agent + AgentExecutor, tool registration
+email_handler.py	Send via SMTP (yagmail), read via IMAP, retries with Tenacity
+product_manager.py	Product lookup and related-product queries (SQLAlchemy)
+analyzer.py	LLM-based analysis of customer replies
+monitor.py	Background inbox polling
+api.py	FastAPI app exposing the agent and new-email feed (rename to your actual file)
+utils.py	Shared logger
+main.py	CLI entry point
+Tech Stack
 
-* Send customized email offers
-* Listen for replies
-* Analyze customer responses
-* Query product information
-* Recommend related products
+Python 3.10+, FastAPI, Pydantic, LangChain, Groq (Llama 3), PostgreSQL, SQLAlchemy, yagmail (SMTP wrapper), IMAP, Tenacity, python-dotenv.
 
-All interactions are logged, analyzed, and used to build a continuous customer profile.
+Setup
+bash
+git clone https://github.com/mohamedmagdy203/sales_llm_emails.git
+cd sales_llm_emails
 
-## ✨ Features
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements.txt
 
-* ✉️ Intelligent email sending and listening
-* 🤔 Natural Language analysis of customer interest
-* 📈 Product lookup and recommendation using SQL
-* 🤖 ReAct-based tool selection with LangChain
-* ⏳ Real-time monitoring of inbox using IMAP
-* 📅 Persistent customer interaction logging (JSONL)
+cp .env.example .env
 
-## ⚙️ Technologies Used
+Fill in .env:
 
-* Python 3.10+
-* [LangChain](https://www.langchain.com/)
-* [Groq (LLaMA 3)](https://groq.com/)
-* PostgreSQL + SQLAlchemy
-* yagmail (Gmail API wrapper)
-* IMAP/SMTP
-* Tenacity (retry handling)
-* dotenv (env variables)
-* Logging and threading for async handling
+GROQ_API_KEY=
+EMAIL_USERNAME=
+EMAIL_PASSWORD=        # use an app password, not your account password
+DATABASE_URL=postgresql://user:pass@localhost:5432/dbname
+Usage
+bash
+python main.py
 
-## 🌐 Architecture
+Or run the REST API:
 
-```text
-+-------------------+
-|  SalesAgent (LLM) |
-+---------+---------+
-          |
-    +-----v------+
-    | Tools      | <-----> ProductManager (SQL)
-    |            | <-----> EmailHandler (SMTP/IMAP)
-    |            | <-----> CustomerAnalyzer (LLM)
-    +------------+
-          |
-   +------v-------+
-   | AgentExecutor |
-   +--------------+
-```
+bash
+uvicorn api:app --host 0.0.0.0 --port 8000 --workers 1
+Method	Endpoint	Description
+POST	/run	Run the sales agent with {"input": "<prompt>"}
+GET	/emails	Return new incoming emails detected by the inbox monitor
 
-## 🚧 Setup Instructions
+Interactive docs at http://localhost:8000/docs. Keep --workers 1: the inbox monitor starts a thread per process (see limitations).
 
-```bash
-# Clone repo
-$ git clonehttps://github.com/mohamedmagdy203/sales_llm_emails.git
-$ cd sales_llm_emails
+Or call the agent directly:
 
-# Create virtual environment
-$ python -m venv venv
-$ source venv/bin/activate
+python
+sales_agent.run({
+    "input": "Send an email to customer@example.com offering the Smart Watch "
+             "at a 20% discount. Keep it polite and signed as 'Acme Sales Team'."
+})
+Known Limitations
 
-# Install dependencies
-$ pip install -r requirements.txt
+Being explicit about these is intentional. They are the next things to fix.
 
-# Setup environment variables
-$ cp .env.example .env
-$ nano .env  # fill in EMAIL_USERNAME, PASSWORD, DATABASE_URL, etc.
-```
-
-## ⚡ Usage
-
-```bash
-# Run the agent
-$ python main.py
-```
-
-You can customize prompts in `main.py` or call `sales_agent.run({"input": "your_prompt_here"})` directly.
-
-## 💡 Example Prompt
-
-```text
-Send a professional email to mm2588905@gmail.com offering a Smart Watch for $5 instead of $20.
-Make sure it's respectful, ethical, and signed as Apple Sales Team.
-```
-
-## 🗂️ File Structure
-
-```
-llm_emails/
-├── main.py
-├── email_handler.py
-├── product_manager.py
-├── analyzer.py
-├── sales_agent.py
-├── monitor.py
-├── customer_interactions.jsonl
-├── .env.example
-├── requirements.txt
-└── README.md
-```
-
-## ⚙️ Future Improvements
-
-* CI/CD with GitHub Actions
-* FastAPI for external integration
-* UI dashboard (Streamlit/React)
-* Vector DB for customer memory
-* Multilingual support
-
----
-
-MIT License © 2025 Mohamed Magdy
+No automated tests or evaluation. Reply-analysis accuracy has not been measured.
+JSONL persistence is not concurrency-safe. The inbox thread and the agent can write at the same time. Should move to PostgreSQL.
+No API authentication. /run can trigger outbound email from the configured account. Do not expose it publicly until an API key / auth layer is added.
+Monitor starts at import time. With multiple workers, each process starts its own IMAP poller. Should move to a FastAPI lifespan handler or a separate worker.
+No send guardrails. No recipient allow-list, rate limit, or human approval before sending.
+Prompt injection risk. Customer replies are untrusted input fed to an agent that can send email. Needs input isolation and output constraints.
+Polling, not push. IMAP polling adds latency and doesn't scale to many mailboxes.
+No containerization or CI yet.
+Roadmap
+[ ] Replace JSONL with a PostgreSQL interactions table
+[ ] Human-in-the-loop approval before sending
+[ ] Unit tests + a labeled set of replies to evaluate the analyzer
+[ ] Dockerfile + GitHub Actions
+[ ] API-key auth, lifespan-managed monitor, response models, /health
